@@ -1,9 +1,0 @@
-__pycache__/
-*.pyc
-.env
-.venv/
-TRACKZIOVENV.venv/
-data/raw_items.json
-data/cleaned_items.json
-data/final_items.json
-data/item_urls.txt

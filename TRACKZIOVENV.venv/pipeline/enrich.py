@@ -1,94 +1,98 @@
+import requests
 import json
-import os
 import time
+import os
 
-# ---------- PATH SETUP ----------
+OLLAMA_URL = "http://localhost:11434/api/generate"
+MODEL_NAME = "mistral"
+
+# ---------- LLM FUNCTION ----------
+def enrich_with_llm(title, description):
+    prompt = f"""
+You are an expert antique historian.
+
+Infer attributes conservatively.
+If information is insufficient, return "unknown".
+
+Return STRICT JSON with exactly these keys:
+era_or_time_period
+estimated_year_range
+region_of_origin
+functional_use
+material
+style
+short_ai_summary
+confidence_score
+
+Rules:
+- Avoid overly precise guesses
+- confidence_score must be between 0 and 1
+
+Title: {title}
+Description: {description}
+"""
+
+    payload = {
+        "model": MODEL_NAME,
+        "prompt": prompt,
+        "stream": False
+    }
+
+    try:
+        r = requests.post(OLLAMA_URL, json=payload, timeout=90)
+        raw = r.json()["response"].strip()
+
+        # Extract JSON safely
+        start = raw.find("{")
+        end = raw.rfind("}") + 1
+        data = json.loads(raw[start:end])
+
+        # Clamp confidence
+        data["confidence_score"] = min(
+            max(float(data.get("confidence_score", 0.3)), 0.0),
+            1.0
+        )
+
+        return data
+
+    except Exception:
+        return {
+            "era_or_time_period": "unknown",
+            "estimated_year_range": "unknown",
+            "region_of_origin": "unknown",
+            "functional_use": "decor",
+            "material": "unknown",
+            "style": "unknown",
+            "short_ai_summary": "Insufficient information to confidently determine historical attributes.",
+            "confidence_score": 0.3
+        }
+
+# ---------- PIPELINE RUNNER (THIS WAS MISSING) ----------
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 
-CLEAN_FILE = os.path.join(DATA_DIR, "cleaned_items.json")
-FINAL_FILE = os.path.join(DATA_DIR, "final_items.json")
-# --------------------------------
+INPUT_FILE = os.path.join(DATA_DIR, "cleaned_items.json")
+OUTPUT_FILE = os.path.join(DATA_DIR, "final_items.json")
 
-
-# ---------- MOCK LLM CALL ----------
-# Replace this later with OpenAI / Gemini / Claude if desired
-def llm_enrich(item_title, description):
-    """
-    Simulated LLM enrichment.
-    Conservative defaults to avoid hallucination.
-    """
-
-    text = f"{item_title or ''} {description or ''}".lower()
-
-    era = "unknown"
-    year_range = "unknown"
-    region = "unknown"
-    material = "unknown"
-    style = "unknown"
-    use = "decor"
-    confidence = 0.4
-
-    if "19th" in text:
-        era = "19th Century"
-        year_range = "1800–1899"
-        confidence = 0.7
-
-    if "victorian" in text:
-        era = "Victorian"
-        year_range = "1837–1901"
-        confidence = 0.8
-
-    if "oak" in text:
-        material = "wood"
-        confidence = max(confidence, 0.6)
-
-    if "porcelain" in text or "ceramic" in text:
-        material = "porcelain"
-        confidence = max(confidence, 0.6)
-
-    if "french" in text:
-        region = "France"
-        confidence = max(confidence, 0.6)
-
-    summary = (
-        "This antique item appears to be a historical piece primarily valued for "
-        "its craftsmanship, materials, and decorative appeal."
-    )
-
-    return {
-        "era_or_time_period": era,
-        "estimated_year_range": year_range,
-        "region_of_origin": region,
-        "functional_use": use,
-        "material": material,
-        "style": style,
-        "short_ai_summary": summary,
-        "confidence_score": round(confidence, 2)
-    }
-# ----------------------------------
-
-
-with open(CLEAN_FILE, "r", encoding="utf-8") as f:
+with open(INPUT_FILE, "r", encoding="utf-8") as f:
     items = json.load(f)
 
 final_items = []
 
-for item in items:
-    enrichment = llm_enrich(
+for idx, item in enumerate(items, start=1):
+    print(f"Enriching item {idx}/{len(items)}")
+
+    enrichment = enrich_with_llm(
         item.get("item_title"),
         item.get("description_raw")
     )
 
-    final_item = {
-        **item,
-        **enrichment
-    }
-
+    final_item = {**item, **enrichment}
     final_items.append(final_item)
-    time.sleep(0.2)  # simulate API rate limit
 
-with open(FINAL_FILE, "w", encoding="utf-8") as f:
+    time.sleep(0.5)  # rate limit LLM calls
+
+with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
     json.dump(final_items, f, indent=2)
 
-print(f"Enriched {len(final_items)} items saved to {FINAL_FILE}")
+print(f"\nEnriched {len(final_items)} items saved to {OUTPUT_FILE}")
